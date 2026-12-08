@@ -1,0 +1,11 @@
+---
+source: tests/cli.rs
+expression: v
+---
+{
+  "total_bytes": 32212254720,
+  "gb": 30.0,
+  "percent_of_limit": 30.0,
+  "percent_after_today": 30.0,
+  "verdict": "warn"
+}

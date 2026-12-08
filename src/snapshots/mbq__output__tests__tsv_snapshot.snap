@@ -1,0 +1,8 @@
+---
+source: src/output.rs
+expression: tsv(&sample())
+---
+seller_id	orders	note
+5f1a	120	tab\there
+60b2	7	
+pipe|x	1234567	multi\nline ünïcode

@@ -1,0 +1,7 @@
+---
+source: src/output.rs
+expression: jsonl(&sample())
+---
+{"seller_id":"5f1a","orders":120,"note":"tab\there"}
+{"seller_id":"60b2","orders":7,"note":null}
+{"seller_id":"pipe|x","orders":1234567,"note":"multi\nline ünïcode"}

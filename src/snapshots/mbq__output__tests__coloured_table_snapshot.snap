@@ -1,0 +1,9 @@
+---
+source: src/output.rs
+expression: "table(&sample(), Style { color: true, tty: true, width: 60 })"
+---
+[1mseller_id[0m │ [1m orders[0m │ [1mnote              [0m
+──────────┼─────────┼───────────────────
+5f1a      │     120 │ tab here
+60b2      │       7 │ [2mNULL              [0m
+pipe|x    │ 1234567 │ multi line ünïcode

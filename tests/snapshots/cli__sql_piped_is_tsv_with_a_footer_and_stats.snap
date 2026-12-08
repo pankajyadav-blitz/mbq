@@ -1,0 +1,5 @@
+---
+source: tests/cli.rs
+expression: footer
+---
+{"rows":2,"truncated":false,"running_ms":33,"estimated_gb":0.0,"cached":false,"table_freshness":[]}

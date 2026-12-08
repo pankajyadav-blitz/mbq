@@ -1,0 +1,12 @@
+---
+source: src/tui/mod.rs
+expression: t.backend().to_string()
+---
+"┌ result · 3 rows ─────────────────────────────────────────┐"
+"│seller_id   orders                                        │"
+"│5f1a             120                                      │"
+"│60b2            NULL                                      │"
+"│70c3               9                                      │"
+"│                                                          │"
+"└──────────────────────────────────────────────────────────┘"
+" ↑↓←→ move · s sort · f filter · c/C copy · < > width · x CS"

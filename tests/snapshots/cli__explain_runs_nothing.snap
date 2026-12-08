@@ -1,0 +1,13 @@
+---
+source: tests/cli.rs
+expression: text(&out.stdout)
+---
+-- db: 6 nushop (bigquery-cloud-sdk, blitzscale-prod-project)
+-- command: sql
+-- final SQL:
+SELECT big
+-- Estimated scan: 30.0 GB (30.0% of 100 GB daily limit; 30.0% after today's usage)
+-- guard: blocked: needs --yes (30.0 GB)
+-- This query scans 30.0 GB, above the 10 GB warning line. Check the hints above, then rerun with --yes to run it.
+-- hints: none
+-- nothing was run (--explain)
