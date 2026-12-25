@@ -1,7 +1,7 @@
-//! The table scan shown while Metabase or BigQuery is working. Terminal only:
+//! The row of rods shown while Metabase or BigQuery is working. Terminal only:
 //! piped output, `--plain` and the workbench never see it.
 
-use crate::pixel::canvas::{Canvas, Particles, Rgb, blend, ease_out, hex, scatter};
+use crate::pixel::canvas::{Canvas, Rgb, blend, hex};
 use crate::pixel::{Clock, Live, Scene, clip, painted};
 use std::f32::consts::TAU;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,18 +9,19 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 const SHOW_AFTER: Duration = Duration::from_millis(300);
-const PICTURE_ROWS: usize = 8;
-const WIDEST_PICTURE: usize = 76;
+const PICTURE_ROWS: usize = 3;
+const WIDEST_PICTURE: usize = 72;
 const NARROWEST_PICTURE: usize = 30;
-const SWEEP_SECONDS: f32 = 2.4;
-const TILE: (f32, f32) = (27.0, 15.0);
-const TANK_COLUMNS: f32 = 160.0;
+const SWEEP_SECONDS: f32 = 3.4;
+const ROD_COUNT: usize = 20;
+const NEAR_LIMIT: f32 = 0.9;
+const MARGIN: f32 = 14.0;
 
-const BEAM: Rgb = hex(0x7df9ff);
-const VIOLET: Rgb = hex(0x8b7bff);
-const AZURE: Rgb = hex(0x3aa0ff);
-const GOLD: Rgb = hex(0xffc857);
-const WHITE: Rgb = [1.0; 3];
+const PANEL: Rgb = hex(0x17191f);
+const DIM: Rgb = hex(0x2a2e39);
+const USED: Rgb = hex(0xb8692c);
+const BLUE: Rgb = hex(0x5ac8ff);
+const RED: Rgb = hex(0xff4d5e);
 
 #[derive(Clone, Default)]
 pub struct Quota {
@@ -129,8 +130,6 @@ fn lock(work: &SharedWork) -> MutexGuard<'_, Work> {
 struct ScanScene {
     work: SharedWork,
     started_at: Instant,
-    found: Particles,
-    shown_level: f32,
 }
 
 impl ScanScene {
@@ -138,14 +137,29 @@ impl ScanScene {
         ScanScene {
             work,
             started_at: Instant::now(),
-            found: Particles::default(),
-            shown_level: 0.0,
         }
     }
 }
 
-fn has_room_for_tank(width: f32) -> bool {
-    width >= TANK_COLUMNS * 2.6
+// What the rods count, as shares of the whole row.
+#[derive(Debug, PartialEq)]
+enum Meter {
+    Waiting,
+    Progress(f32),
+    DailyLimit { used: f32, this_query: f32 },
+}
+
+impl Meter {
+    fn of(work: &Work) -> Meter {
+        match (&work.quota, work.progress) {
+            (_, Some((done, total))) => Meter::Progress(done as f32 / total.max(1) as f32),
+            (Some(quota), None) => Meter::DailyLimit {
+                used: quota.used_percent / 100.0,
+                this_query: quota.this_query_percent / 100.0,
+            },
+            (None, None) => Meter::Waiting,
+        }
+    }
 }
 
 fn elapsed_text(seconds: u64) -> String {
@@ -162,40 +176,8 @@ impl Scene for ScanScene {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, clock: &Clock) {
-        let (quota, progress) = {
-            let work = lock(&self.work);
-            (work.quota.clone(), work.progress)
-        };
-        let (width, height) = canvas.logical_size();
-        let level = match (&quota, progress) {
-            (_, Some((done, total))) => Some((done as f32 / total.max(1) as f32, 0.0)),
-            (Some(q), None) => Some((q.used_percent / 100.0, q.this_query_percent / 100.0)),
-            (None, None) => None,
-        };
-        let has_tank = level.is_some() && has_room_for_tank(width);
-        let table_width = if has_tank {
-            width - TANK_COLUMNS
-        } else {
-            width
-        };
-
-        canvas.sky(hex(0x0a0b1f), hex(0x141338));
-        canvas.glow(table_width * 0.3, height * 1.1, 190.0, VIOLET, 0.2);
-        self.draw_table(
-            canvas,
-            clock,
-            table_width,
-            height,
-            has_tank.then_some(width - TANK_COLUMNS / 2.0),
-        );
-        if let Some((full, extra)) = level.filter(|_| has_tank) {
-            let glide = (clock.step * 3.0).min(1.0);
-            self.shown_level += (full.clamp(0.0, 1.0) - self.shown_level) * glide;
-            let centre = (width - TANK_COLUMNS / 2.0 - 6.0, height / 2.0);
-            draw_tank(canvas, centre, self.shown_level, extra, clock.seconds);
-        }
-        self.found.advance(clock.step, 60.0);
-        self.found.draw_sparks(canvas);
+        let meter = Meter::of(&lock(&self.work));
+        draw_rods(canvas, &meter, clock.seconds);
     }
 
     fn captions(&self, columns: usize) -> Vec<String> {
@@ -230,174 +212,44 @@ impl Scene for ScanScene {
     }
 }
 
-impl ScanScene {
-    fn draw_table(
-        &mut self,
-        canvas: &mut Canvas,
-        clock: &Clock,
-        width: f32,
-        height: f32,
-        tank_x: Option<f32>,
-    ) {
-        let margin = 16.0;
-        let columns = ((width - margin * 2.0) / TILE.0).floor().max(1.0);
-        let rows = ((height - margin * 2.0) / TILE.1).floor();
-        let left = (width - columns * TILE.0) / 2.0;
-        let top = (height - rows * TILE.1) / 2.0;
-
-        let pass = clock.seconds / SWEEP_SECONDS;
-        let is_forward = (pass as u32).is_multiple_of(2);
-        let eased = 0.5 - 0.5 * (pass.fract() * TAU / 2.0).cos();
-        let travel = if is_forward { eased } else { 1.0 - eased };
-        let beam_x = left - 6.0 + travel * (columns * TILE.0 + 12.0);
-
-        for column in 0..columns as u32 {
-            for row in 0..rows as u32 {
-                let seed = column * 53 + row * 17;
-                let (x, y) = (left + column as f32 * TILE.0, top + row as f32 * TILE.1);
-                let distance = beam_x - (x + TILE.0 / 2.0);
-                let behind = if is_forward { distance } else { -distance };
-                let heat = if behind >= 0.0 {
-                    (1.0 - behind / 130.0).max(0.0).powi(2)
-                } else {
-                    (1.0 + behind / 16.0).max(0.0)
-                };
-                let is_match = scatter(seed + (pass as u32) * 7919) > 0.86;
-                let base = blend(hex(0x25285a), hex(0x2f3a78), scatter(seed));
-                let lit = if is_match {
-                    GOLD
-                } else {
-                    blend(AZURE, VIOLET, row as f32 / rows)
-                };
-                let colour = blend(base, lit, heat);
-                let lift = heat * 1.8;
-                let tile_width = (TILE.0 - 4.0) * (0.45 + 0.55 * scatter(seed + 9));
-                canvas.block(
-                    [x + 1.0, y + 1.0, x + TILE.0 - 3.0, y + TILE.1 - 3.0],
-                    3.0,
-                    hex(0x191b41),
-                    hex(0x15163a),
-                    1.0,
-                );
-                canvas.block(
-                    [
-                        x + 1.0,
-                        y + 1.0 - lift,
-                        x + 1.0 + tile_width,
-                        y + TILE.1 - 3.0 - lift,
-                    ],
-                    3.0,
-                    blend(colour, WHITE, 0.22 * heat + 0.08),
-                    colour,
-                    1.0,
-                );
-                let was_just_passed = (0.0..90.0 * clock.step).contains(&behind);
-                if is_match && heat > 0.4 {
-                    canvas.glow(x + tile_width / 2.0, y + 6.0, 22.0, GOLD, heat * 0.55);
-                }
-                if is_match && was_just_passed {
-                    self.throw_match((x + tile_width / 2.0, y + 6.0), tank_x);
-                }
-            }
-        }
-        let (beam_top, beam_bottom) = (top - 9.0, top + rows * TILE.1 + 6.0);
-        for (thickness, alpha) in [(26.0, 0.07), (12.0, 0.16), (2.2, 0.95)] {
-            canvas.line(
-                (beam_x, beam_top),
-                (beam_x, beam_bottom),
-                thickness,
-                BEAM,
-                alpha,
-            );
-        }
-        for end in [beam_top, beam_bottom] {
-            canvas.glow(beam_x, end, 20.0, BEAM, 0.9);
-            canvas.disc(beam_x, end, 3.2, WHITE, 1.0);
-        }
-    }
-
-    fn throw_match(&mut self, from: (f32, f32), tank_x: Option<f32>) {
-        for _ in 0..3 {
-            let sideways = match tank_x {
-                Some(x) => (x - from.0) * (0.75 + 0.3 * self.found.next_random()),
-                None => 70.0 * (self.found.next_random() - 0.5),
-            };
-            let upwards = -26.0 - 60.0 * self.found.next_random();
-            let lifetime = 0.8 + 0.4 * self.found.next_random();
-            self.found
-                .emit(from, (sideways, upwards), lifetime, 1.5, GOLD);
-        }
+fn draw_rods(canvas: &mut Canvas, meter: &Meter, seconds: f32) {
+    let (width, height) = canvas.logical_size();
+    let pitch = (width - MARGIN * 2.0) / ROD_COUNT as f32;
+    canvas.sky(PANEL, PANEL);
+    for rod in 0..ROD_COUNT {
+        let x = MARGIN + pitch * (rod as f32 + 0.5);
+        let bounds = [x - pitch * 0.32, 12.0, x + pitch * 0.32, height - 12.0];
+        let colour = meter.rod_colour(rod, seconds);
+        canvas.block(bounds, 5.0, colour, colour, 1.0);
     }
 }
 
-// How full today's scan limit is; the lighter layer on top is this query.
-fn draw_tank(canvas: &mut Canvas, (cx, cy): (f32, f32), level: f32, extra: f32, seconds: f32) {
-    let radius = 58.0;
-    let filled = level + extra;
-    let danger = ((filled - 0.6) / 0.4).clamp(0.0, 1.0);
-    let water = blend(AZURE, hex(0xff4f6d), danger);
-    canvas.glow(cx, cy, radius * 1.55, water, 0.26);
-    canvas.disc(cx, cy, radius + 5.0, hex(0x2a2d63), 1.0);
-    canvas.ring(cx, cy, radius + 5.0, 1.5, hex(0x9aa2ff), 0.85);
-    canvas.disc(cx, cy, radius, hex(0x0a0c26), 1.0);
-
-    let surface = |x: f32, share: f32, speed: f32| {
-        let wave =
-            (x * 0.085 + seconds * speed).sin() * 3.2 + (x * 0.05 - seconds * 1.7).sin() * 2.0;
-        cy + radius - share.clamp(0.0, 1.0) * radius * 2.0 + wave
-    };
-    let pulse = 0.55 + 0.25 * (seconds * 4.0).sin();
-    let layers = [
-        (filled, blend(water, BEAM, 0.75), pulse, 2.4),
-        (level, water, 0.92, 3.1),
-    ];
-    for (share, colour, alpha, speed) in layers {
-        if share < 0.002 {
-            continue;
-        }
-        canvas.shape(
-            [cx - radius, cy - radius, cx + radius, cy + radius],
-            |x, y| ((x - cx).hypot(y - cy) - radius).max(surface(x, share, speed) - y),
-            |_, y| {
-                let depth = ((y - cy) / radius * 0.5 + 0.5).clamp(0.0, 1.0);
-                (
-                    blend(
-                        blend(colour, WHITE, 0.25),
-                        blend(colour, hex(0x0a0c26), 0.45),
-                        depth,
-                    ),
-                    alpha,
-                )
-            },
-        );
-    }
-    for bubble in 0..7u32 {
-        let rise = (seconds * (0.22 + 0.2 * scatter(bubble)) + scatter(bubble + 40)).fract();
-        let x = cx
-            + (scatter(bubble + 80) - 0.5) * radius * 1.1
-            + (seconds * 2.0 + bubble as f32).sin() * 2.0;
-        let y = cy + radius - 6.0 - rise * filled.min(1.0) * radius * 1.9;
-        if (x - cx).hypot(y - cy) < radius - 5.0 && filled > 0.05 {
-            canvas.ring(
-                x,
-                y,
-                1.4 + 1.6 * scatter(bubble + 3),
-                0.8,
-                WHITE,
-                0.55 * ease_out(1.0 - rise),
-            );
+impl Meter {
+    fn rod_colour(&self, rod: usize, seconds: f32) -> Rgb {
+        let (used, lit, lit_colour) = match *self {
+            Meter::Waiting => {
+                let sweep = (0.5 - 0.5 * (seconds * TAU / SWEEP_SECONDS).cos()) * ROD_COUNT as f32;
+                return blend(DIM, BLUE, 1.0 - (rod as f32 + 0.5 - sweep).abs() / 2.6);
+            }
+            Meter::Progress(share) => (0.0, share, BLUE),
+            Meter::DailyLimit { used, this_query } if used + this_query > NEAR_LIMIT => {
+                (used, this_query, RED)
+            }
+            Meter::DailyLimit { used, this_query } => (used, this_query, BLUE),
+        };
+        // At least one rod stays lit, so small and over-limit queries still move.
+        let rods = |share: f32| share.max(0.0) * ROD_COUNT as f32;
+        let first_lit = (rods(used) as usize).min(ROD_COUNT - 1);
+        let lit_end = (rods(used + lit).ceil() as usize).max(first_lit + 1);
+        if rod < first_lit {
+            USED
+        } else if rod < lit_end {
+            let pulse = 0.72 + 0.28 * (seconds * 4.0 - rod as f32 * 0.7).sin();
+            blend(DIM, lit_colour, pulse)
+        } else {
+            DIM
         }
     }
-    canvas.shape(
-        [cx - radius, cy - radius, cx, cy],
-        |x, y| ((x - cx).hypot(y - cy) - radius * 0.84).abs() - 2.2,
-        |x, y| {
-            (
-                WHITE,
-                0.4 * ((cx - x) * (cy - y) / (radius * radius) * 2.0).clamp(0.0, 1.0),
-            )
-        },
-    );
 }
 
 #[cfg(test)]
@@ -440,6 +292,32 @@ mod tests {
             }
         }
         assert!(scene(Work::default()).size(20).is_none());
+    }
+
+    #[test]
+    fn rods_show_what_is_used_and_what_this_query_adds() {
+        let colours = |used, this_query| {
+            let meter = Meter::DailyLimit { used, this_query };
+            std::array::from_fn::<_, ROD_COUNT, _>(|rod| meter.rod_colour(rod, 0.0))
+        };
+        let count = |rods: &[Rgb], colour: Rgb| rods.iter().filter(|rod| **rod == colour).count();
+        let normal = colours(0.30, 0.14);
+        assert_eq!((count(&normal, USED), count(&normal, DIM)), (6, 11));
+        for (used, this_query) in [(0.0, 0.0), (0.5, 0.0001), (1.4, 0.2), (0.0, 3.0)] {
+            let rods = colours(used, this_query);
+            let lit = ROD_COUNT - count(&rods, USED) - count(&rods, DIM);
+            assert!(lit >= 1, "{used} {this_query}");
+        }
+    }
+
+    #[test]
+    fn only_the_daily_limit_turns_red() {
+        let is_red = |meter: Meter| meter.rod_colour(19, 0.4)[0] > 0.6;
+        assert!(is_red(Meter::DailyLimit {
+            used: 0.97,
+            this_query: 0.1
+        }));
+        assert!(!is_red(Meter::Progress(1.0)));
     }
 
     #[test]

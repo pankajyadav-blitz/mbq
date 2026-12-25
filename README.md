@@ -23,7 +23,7 @@ This installs a static binary to `~/.local/bin/mbq` (Linux musl, macOS, Windows)
 
 ## Animation
 
-Queries show a scanner while they wait, with a tank for the daily scan limit. Windows Terminal, WezTerm, iTerm2 and other terminals with Sixel images show it as real pixels; the rest get the same scene in coloured blocks. Piped output, `NO_COLOR` and CI stay plain. Turn it off with `MBQ_NO_FUN=1`.
+Queries show a row of 20 rods while they wait. The rods are the daily scan limit: orange is used, blue is this query, and red means the limit is near. Windows Terminal, WezTerm, iTerm2 and other terminals with Sixel images show it as real pixels; the rest get the same scene in coloured blocks. Piped output, `NO_COLOR` and CI stay plain. Turn it off with `MBQ_NO_FUN=1`.
 
 On Windows the output stays plain.
 

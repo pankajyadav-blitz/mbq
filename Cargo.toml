@@ -1,6 +1,6 @@
 [package]
 name = "mbq"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 description = "Metabase + BigQuery CLI with a daily scan-limit guard, a table catalog and a terminal UI"
 license = "UNLICENSED"

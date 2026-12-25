@@ -291,10 +291,28 @@ fn push_colour(text: &mut String, layer: u8, colour: Rgb, has_true_colour: bool)
     let _ = if has_true_colour {
         write!(text, "\x1b[{layer};2;{red};{green};{blue}m")
     } else {
-        let step = |c: u32| (c * 5 + 127) / 255;
-        let index = 16 + 36 * step(red) + 6 * step(green) + step(blue);
+        let index = nearest_of_256([red, green, blue]);
         write!(text, "\x1b[{layer};5;{index}m")
     };
+}
+
+// The 256 colours are a 6x6x6 cube and, from 232, a ramp of greys.
+fn nearest_of_256(colour: [u32; 3]) -> u32 {
+    const CUBE_LEVELS: [u32; 6] = [0, 95, 135, 175, 215, 255];
+    let distance =
+        |shown: [u32; 3]| -> u32 { (0..3).map(|i| shown[i].abs_diff(colour[i]).pow(2)).sum() };
+    let steps = colour.map(|wanted| {
+        (0..6)
+            .min_by_key(|&step| CUBE_LEVELS[step].abs_diff(wanted))
+            .unwrap_or(0)
+    });
+    let average = colour.iter().sum::<u32>() / 3;
+    let grey_step = (average.saturating_sub(3) / 10).min(23);
+    if distance([8 + 10 * grey_step; 3]) < distance(steps.map(|step| CUBE_LEVELS[step])) {
+        232 + grey_step
+    } else {
+        16 + (36 * steps[0] + 6 * steps[1] + steps[2]) as u32
+    }
 }
 
 #[cfg(test)]
@@ -317,7 +335,12 @@ mod tests {
         canvas.sky([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
         for i in 0..40 {
             let hue = i as f32 / 40.0;
-            canvas.glow(i as f32 * 3.0, 30.0, 25.0, [hue, 1.0 - hue, hue * hue], 0.8);
+            let centre = i as f32 * 3.0;
+            canvas.shape(
+                [centre - 25.0, 5.0, centre + 25.0, 55.0],
+                |x, y| (x - centre).hypot(y - 30.0) - 25.0,
+                |x, _| ([hue, 1.0 - hue, hue * hue], (x - centre).abs() / 25.0),
+            );
         }
         let sixels = SixelEncoder::default().encode(&canvas);
         let defined = sixels.matches(";2;").count();
@@ -329,6 +352,14 @@ mod tests {
         let mut encoder = SixelEncoder::default();
         let canvas = Canvas::new(12, 12, 1.0);
         assert_eq!(encoder.encode(&canvas), encoder.encode(&canvas));
+    }
+
+    #[test]
+    fn dark_greys_stay_grey_with_256_colours() {
+        assert_eq!(nearest_of_256([0x17, 0x19, 0x1f]), 234);
+        assert_eq!(nearest_of_256([0, 0, 0]), 16);
+        assert_eq!(nearest_of_256([255, 255, 255]), 231);
+        assert_eq!(nearest_of_256([255, 135, 0]), 208);
     }
 
     #[test]
