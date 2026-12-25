@@ -131,6 +131,6 @@ impl Ctx {
     }
 
     pub fn eprint(&self, line: &str) {
-        eprintln!("{}", crate::redact::redact(line));
+        crate::scan::note(&crate::redact::redact(line));
     }
 }

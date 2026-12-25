@@ -583,12 +583,25 @@ async fn export(
     }
 }
 
+fn show_scan(ctx: &Ctx, job: &Job, estimate_bytes: Option<u64>) -> crate::scan::Scanning {
+    let limit_gb = ctx.config.daily_limit_gb;
+    let quota = estimate_bytes.map(|bytes| crate::scan::Quota {
+        used_percent: estimate::percent(ctx.today_bytes(), limit_gb) as f32,
+        this_query_percent: estimate::percent(bytes, limit_gb) as f32,
+    });
+    let title = estimate_bytes.map_or_else(|| job.db.name.clone(), fmt_size);
+    crate::scan::start(&title, quota)
+}
+
 /// Runs `fut`, cancelling it (dropping the connection) on Ctrl-C.
 pub async fn cancellable<T>(fut: impl std::future::Future<Output = Result<T>>) -> Result<T> {
-    tokio::select! {
+    crate::pixel::defer_interrupts(true);
+    let outcome = tokio::select! {
         result = fut => result,
         _ = tokio::signal::ctrl_c() => Err(error::cancelled("cancelled (Ctrl-C); the connection was dropped, so Metabase stops the query")),
-    }
+    };
+    crate::pixel::defer_interrupts(false);
+    outcome
 }
 
 pub fn print_explain(
@@ -843,7 +856,9 @@ pub async fn run_job(ctx: &Ctx, job: &Job, opts: &RunOpts) -> Result<Outcome> {
     let _lock = QueryLock::acquire(&ctx.paths)?;
     let started = std::time::Instant::now();
     if let Some((format, path)) = export_target {
+        let scanning = show_scan(ctx, job, estimate_bytes);
         let outcome = cancellable(export(ctx, job, format, &path)).await;
+        drop(scanning);
         let ms = started.elapsed().as_millis() as u64;
         let status = status_of(&outcome);
         ctx.audit.log(Event {
@@ -876,7 +891,9 @@ pub async fn run_job(ctx: &Ctx, job: &Job, opts: &RunOpts) -> Result<Outcome> {
         });
     }
 
+    let scanning = show_scan(ctx, job, estimate_bytes);
     let outcome = cancellable(execute(ctx, job)).await;
+    drop(scanning);
     let ms = started.elapsed().as_millis() as u64;
     ctx.audit.log(Event {
         command: &job.command,

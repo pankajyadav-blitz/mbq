@@ -101,6 +101,7 @@ pub fn trim_float(v: f64) -> String {
 
 /// The dry run. 200 → bytes; any other status → BigQuery's message verbatim.
 pub async fn estimate_bytes(client: &Client, sql: &str) -> Result<u64> {
+    let _scanning = crate::scan::start("estimating", None);
     let body = Body::Json(json!({ "sql": sql }));
     let response = client
         .send_anonymous(

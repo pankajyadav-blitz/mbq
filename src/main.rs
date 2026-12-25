@@ -631,6 +631,9 @@ enum HistoryCmd {
 }
 
 fn ctx(plain: bool) -> Result<Ctx> {
+    if plain {
+        mbq::scan::turn_off();
+    }
     let paths = Paths::from_env();
     let config = Config::load(&paths)?;
     Ctx::new(paths, config, plain)

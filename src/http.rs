@@ -292,12 +292,12 @@ impl Client {
                     if attempt < self.max_retries && should_retry(kind, Outcome::Status(status)) {
                         let wait = retry_after(&response)
                             .unwrap_or_else(|| backoff(self.backoff_base, attempt));
-                        eprintln!(
+                        crate::scan::note(&format!(
                             "mbq: {path} returned HTTP {status}; retrying in {:.1}s ({}/{})",
                             wait.as_secs_f64(),
                             attempt + 1,
                             self.max_retries
-                        );
+                        ));
                         tokio::time::sleep(wait).await;
                         attempt += 1;
                         continue;
@@ -318,14 +318,14 @@ impl Client {
             let (outcome, e) = outcome;
             if attempt < self.max_retries && should_retry(kind, outcome) {
                 let wait = backoff(self.backoff_base, attempt);
-                eprintln!(
+                crate::scan::note(&format!(
                     "mbq: {} ({}); reconnecting in {:.1}s ({}/{})",
                     describe_outcome(outcome),
                     redact::redact(&url),
                     wait.as_secs_f64(),
                     attempt + 1,
                     self.max_retries
-                );
+                ));
                 tokio::time::sleep(wait).await;
                 attempt += 1;
                 continue;
@@ -358,6 +358,7 @@ impl Client {
         body: Body,
         timeout: Option<Duration>,
     ) -> Result<reqwest::Response> {
+        let _scanning = crate::scan::start("reading", None);
         let timeout = timeout.unwrap_or(self.timeout);
         let mut token = self.current_token().await?;
         let mut relogged = false;
@@ -371,7 +372,7 @@ impl Client {
                         "Metabase refused the session right after a fresh login. Check your account.",
                     ));
                 }
-                eprintln!("mbq: session expired; logging in again");
+                crate::scan::note("mbq: session expired; logging in again");
                 token = self.refresh_token(&token).await?;
                 relogged = true;
                 continue;
@@ -389,6 +390,7 @@ impl Client {
         body: Body,
         timeout: Option<Duration>,
     ) -> Result<reqwest::Response> {
+        let _scanning = crate::scan::start("reading", None);
         self.send_with_retries(
             kind,
             method,
@@ -402,6 +404,7 @@ impl Client {
 
     /// `GET path` → JSON, or an error with Metabase's message.
     pub async fn get_json(&self, path: &str) -> Result<Value> {
+        let _scanning = crate::scan::start("reading", None);
         let response = self
             .send(
                 CallKind::Metadata,
@@ -415,6 +418,7 @@ impl Client {
     }
 
     pub async fn get_json_slow(&self, path: &str) -> Result<Value> {
+        let _scanning = crate::scan::start("reading", None);
         let response = self
             .send(
                 CallKind::Metadata,
@@ -428,6 +432,7 @@ impl Client {
     }
 
     pub async fn post_json(&self, kind: CallKind, path: &str, body: Value) -> Result<Value> {
+        let _scanning = crate::scan::start("reading", None);
         let response = self
             .send(kind, reqwest::Method::POST, path, Body::Json(body), None)
             .await?;

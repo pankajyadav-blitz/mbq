@@ -603,6 +603,8 @@ pub async fn catalog_sync(ctx: &Ctx, only: Option<i64>, live: bool, live_yes: bo
     let total = targets.len();
     let mut done = 0usize;
     let mut failed = 0usize;
+    let scanning = crate::scan::start("syncing", None);
+    scanning.show_progress("syncing", 0, total);
     let jobs = futures_util::stream::iter(targets.into_iter().map(|db| async move {
         let t0 = std::time::Instant::now();
         let project = project_of(ctx, &db).await;
@@ -629,6 +631,9 @@ pub async fn catalog_sync(ctx: &Ctx, only: Option<i64>, live: bool, live_yes: bo
             (Ok(project), Ok(tables)) => {
                 let n = catalog.store_db_tables(db.id, &project, &tables)?;
                 let cols: usize = tables.iter().map(|t| t.columns.len()).sum();
+                if scanning.show_progress(&db.name, done, total) {
+                    continue;
+                }
                 ctx.eprint(&tone(
                     &format!(
                         "  [{done}/{total}] ✓ db {} {}: {n} tables, {cols} columns ({:.0}s)",
@@ -642,6 +647,7 @@ pub async fn catalog_sync(ctx: &Ctx, only: Option<i64>, live: bool, live_yes: bo
             }
             (Err(e), _) | (_, Err(e)) => {
                 failed += 1;
+                scanning.show_progress(&db.name, done, total);
                 let msg = crate::redact::redact(&format!("{e:#}"));
                 catalog.db_error(db.id, Some(&msg))?;
                 ctx.eprint(&tone(
@@ -652,6 +658,7 @@ pub async fn catalog_sync(ctx: &Ctx, only: Option<i64>, live: bool, live_yes: bo
             }
         }
     }
+    drop(scanning);
     if only.is_none() && failed == 0 {
         let pruned = catalog.prune_orphans()?;
         if pruned > 0 {
@@ -739,7 +746,9 @@ async fn live_sync(ctx: &Ctx, catalog: &mut Catalog, only: Option<i64>, yes: boo
     };
     let mut spent = 0u64;
     let mut ok = 0usize;
+    let scanning = crate::scan::start("syncing", None);
     for (i, (db, project, dataset)) in work.iter().enumerate() {
+        scanning.show_progress(dataset, i, work.len());
         let fq = format!("`{project}.{dataset}`");
         let queries = [
             format!(
@@ -867,6 +876,9 @@ async fn live_sync(ctx: &Ctx, catalog: &mut Catalog, only: Option<i64>, yes: boo
             .collect();
         catalog.apply_live(project, dataset, &columns, &tables, &required)?;
         ok += 1;
+        if scanning.show_progress(dataset, i + 1, work.len()) {
+            continue;
+        }
         ctx.eprint(&format!(
             "  [{}/{}] ✓ {project}.{dataset}: {} tables, {} columns ({})",
             i + 1,
@@ -876,6 +888,7 @@ async fn live_sync(ctx: &Ctx, catalog: &mut Catalog, only: Option<i64>, yes: boo
             fmt_size(cost)
         ));
     }
+    drop(scanning);
     catalog.set_meta("live_synced_at", &Utc::now().to_rfc3339())?;
     let line = format!(
         "live pass: {ok}/{} datasets, spent {} (estimated) of today's limit",

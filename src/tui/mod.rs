@@ -403,6 +403,7 @@ async fn execute(ctx: &Ctx, sql: String, db: i64, estimate: u64) -> Msg {
 
 /// The workbench.
 pub async fn run(ctx: &Ctx, initial_sql: Option<String>) -> Result<()> {
+    crate::scan::turn_off();
     if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         return Err(error::usage("mbq tui needs a terminal"));
     }
